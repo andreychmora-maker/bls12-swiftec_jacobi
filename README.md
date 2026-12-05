@@ -1,10 +1,7 @@
 # Inversion-Free Indifferentiable Hash-to-Curve on BLS12-479+ and BLS12-539+
 
-**Fusing SwiftEC with <i>a</i><sub>1</sub> = &minus;1 Extended Jacobi Quartics (<i>J</i><sub>&minus;1, &minus;1/3</sub>)**
-
-**Author:** Andrey L. Chmora (Lead Researcher, AdGuard) &middot; `a.chmora@adguard.com`  
-**ORCID:** [0009-0003-9382-9765](https://orcid.org/0009-0003-9382-9765)  
-**License:** MIT  
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.23537348.svg)](https://doi.org/10.5281/zenodo.23537348)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT) 
 
 ---
 
