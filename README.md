@@ -135,7 +135,7 @@ If you utilize these scripts or the BLS12-479+ / BLS12-539+ curve parameters in 
 ```bibtex
 @misc{chmora2026swiftec_jacobi,
   author       = {Chmora, Andrey L.},
-  title        = {Inversion-Free Indifferentiable Hash-to-Curve on BLS12-479+ and BLS12-539+: Fusing SwiftEC with a1 = -1 Extended Jacobi Quartics},
+  title        = {Inversion-Free Indifferentiable Hash-to-Curve on BLS12-479+ and BLS12-539+: Fusing SwiftEC with $a_1 = -1$ Extended Jacobi Quartics},
   year         = {2026},
   publisher    = {Zenodo},
   doi          = {10.5281/zenodo.24869308},
