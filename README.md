@@ -1,6 +1,7 @@
 # Inversion-Free Indifferentiable Hash-to-Curve on BLS12-479+ and BLS12-539+
 
-[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.23537348.svg)](https://doi.org/10.5281/zenodo.23537348)
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24869308.svg)](https://doi.org/10.5281/zenodo.24869308)
+
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT) 
 
 ---
@@ -125,7 +126,8 @@ This technical note completes the arithmetic stack for the even-cofactor BLS12-4
 
 ---
 
-## Citation
+### 📚 Academic Citation
+
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24869308.svg)](https://doi.org/10.5281/zenodo.24869308)
 
 If you utilize these scripts or the BLS12-479+ / BLS12-539+ curve parameters in your research, please cite the associated paper:
