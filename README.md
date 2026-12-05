@@ -1,6 +1,6 @@
 # Inversion-Free Indifferentiable Hash-to-Curve on BLS12-479+ and BLS12-539+
 
-[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24869308.svg)](https://doi.org/10.5281/zenodo.24869308)
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24869719.svg)](https://doi.org/10.5281/zenodo.24869719)
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT) 
 
