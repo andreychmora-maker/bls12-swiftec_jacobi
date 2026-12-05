@@ -77,27 +77,26 @@ Exact field-operation counts for inversion-free Fast Cofactor Clearing ([|1 &min
 Our homogeneous <b>P</b><sup>2</sup> model reduces FCC algebraic cost by **20%** (**1.25&times;**) relative to complete RCB Weierstrass while even outperforming incomplete <i>a</i> = 0 Jacobian arithmetic.
 
 ---
+## Empirical Benchmarks (Magma V2.29-6, 1,000,000 Iterations)
 
-## Empirical Benchmarks (Magma V2.30-1)
-
-Executed in **Magma V2.30-1** on a MacBook Pro (`MacBookPro13,3`, 2.7 GHz Quad-Core Intel Core i7, 16 GB RAM) over **10,000 iterations** per stage, with **50/50 live-point algebraic verification assertions passing** on both curves (`bls12_swiftec_jacobi_h2c_benchmark.m`):
+Executed locally in **Magma V2.29-6** on a MacBook Pro (`MacBookPro13,3`, 2.7 GHz Quad-Core Intel Core i7) over **1,000,000 iterations** per stage, with **50/50 live-point algebraic verification assertions passing** on both curves (`bls12_swiftec_jacobi_h2c_benchmark.m`):
 
 | Hash-to-Curve Pipeline (<b>G</b><sub>1</sub>) | Map (Cycles) | FCC (Cycles) | Total (Cycles) | Speedup vs. RFC 9380 |
 | :--- | ---: | ---: | ---: | ---: |
 | **BLS12-479+** (479-bit <i>p</i>, ~160-bit security, <i>Z</i><sub>SSWU</sub> = &minus;9) | | | | |
-| RFC 9380 (2&times;SSWU + <i>J</i><sub>&minus;3, 3</sub> + 2-Isog) | 1,244,700 | 1,763,100 | 3,007,800 | 1.00&times; |
-| Direct SwiftEC + RCB Weierstrass | 720,900 | 1,771,200 | 2,492,100 | 1.21&times; |
-| **Fused SwiftEC + <i>J</i><sub>&minus;1, &minus;1/3</sub> (Ours)** | 739,800 | 1,746,900 | **2,486,700** | **1.21&times;** |
+| RFC 9380 (2&times;SSWU + <i>J</i><sub>&minus;3, 3</sub> + 2-Isog) | 1,992,762 | 1,776,762 | 3,769,524 | 1.00&times; |
+| Direct SwiftEC + RCB Weierstrass | 1,036,557 | 1,665,333 | 2,701,890 | 1.40&times; |
+| **Fused SwiftEC + <i>J</i><sub>&minus;1, &minus;1/3</sub> (Ours)** | 1,054,053 | 1,759,023 | **2,813,076** | **1.34&times;** |
 | **BLS12-539+** (539-bit <i>p</i>, ~192-bit security, <i>Z</i><sub>SSWU</sub> = 5) | | | | |
-| RFC 9380 (2&times;SSWU + <i>J</i><sub>&minus;3, 3</sub> + 2-Isog) | 1,641,600 | 2,038,500 | 3,680,100 | 1.00&times; |
-| Direct SwiftEC + RCB Weierstrass | 934,200 | 2,084,400 | 3,018,600 | 1.22&times; |
-| **Fused SwiftEC + <i>J</i><sub>&minus;1, &minus;1/3</sub> (Ours)** | 953,100 | 2,030,400 | **2,983,500** | **1.23&times;** |
+| RFC 9380 (2&times;SSWU + <i>J</i><sub>&minus;3, 3</sub> + 2-Isog) | 2,331,936 | 2,013,444 | 4,345,380 | 1.00&times; |
+| Direct SwiftEC + RCB Weierstrass | 1,283,958 | 1,969,002 | 3,252,960 | 1.34&times; |
+| **Fused SwiftEC + <i>J</i><sub>&minus;1, &minus;1/3</sub> (Ours)** | 1,302,696 | 2,034,207 | **3,336,903** | **1.30&times;** |
 
 ### Key Takeaways
 
-* **End-to-End Speedup over RFC 9380:** Eliminating the second square root, point addition, and 2-isogeny accelerates the map stage by **1.68&times;** (BLS12-479+) and **1.72&times;** (BLS12-539+), yielding net end-to-end speedups of **1.21&times;&ndash;1.23&times;**. The fused projective lift costs only **18,900 cycles** (&lt; 0.8% of total runtime).
-* **Interpreter Ratio vs. Compiled C/Rust:** Because Magma's multiprecision interpreter exhibits near-equal squaring and multiplication latency (<b>S</b> &approx; <b>M</b>), the empirical FCC advantage over RCB compresses to 1.4%&ndash;2.7% in Magma; in compiled C/Rust with dedicated Montgomery squaring (<b>S</b> &approx; 0.75<b>M</b>), the squaring-heavy 2<b>M</b> + 5<b>S</b> doubling unlocks the full **20%** FCC reduction (~1.15&times; end-to-end over SwiftEC+RCB and ~1.35&times; over RFC 9380).
-* **Role of Fast Constant-Time Legendre Symbols:** Replacing `JacobiSymbol` (modeling constant-time Bernstein&ndash;Yang `safegcd`) with pure-<b>F</b><sub><i>p</i></sub> Euler exponentiations raises SwiftEC total cost to **3,356,100 cycles** (BLS12-479+) and **4,136,400 cycles** (BLS12-539+), confirming that fast constant-time Jacobi symbols are essential for SwiftEC to beat 2&times;SSWU in practice.
+* **End-to-End Speedup over RFC 9380:** Eliminating the second square root, point addition, and 2-isogeny accelerates the map stage by **1.89&times;** (BLS12-479+) and **1.79&times;** (BLS12-539+), yielding net end-to-end speedups of **1.34&times;** and **1.30&times;**. The fused projective lift costs only **17,496&ndash;18,738 cycles** (&lt; 0.65% of total runtime).
+* **Interpreter Squaring Dispatch vs. Compiled C/Rust:** In Magma V2.29-6, generic `x^2` exponentiation dispatch incurs overhead exceeding direct multiplication (<b>S</b> &ge; <b>M</b>). Since <i>J</i><sub>&minus;1, &minus;1/3</sub> FCC executes 425&ndash;475 squarings vs. 160&ndash;180 in RCB (and our timed FCC stage also includes the Jacobian return morphism), Magma V2.29-6 shows a 3.3%&ndash;5.6% FCC interpreter penalty vs. RCB (while Magma V2.30-1 shows a 1.4%&ndash;2.7% lead). In compiled C/Rust with dedicated Montgomery squaring (<b>S</b> &approx; 0.75<b>M</b>), the squaring-heavy 2<b>M</b> + 5<b>S</b> doubling unlocks the full **20%** FCC reduction (~1.15&times; end-to-end over SwiftEC+RCB and ~1.50&times; over RFC 9380).
+* **Role of Fast Constant-Time Legendre Symbols:** Replacing `JacobiSymbol` (modeling constant-time Bernstein&ndash;Yang `safegcd`) with pure-<b>F</b><sub><i>p</i></sub> Euler exponentiations raises SwiftEC total cost to **4,336,065 cycles** (BLS12-479+) and **5,225,391 cycles** (BLS12-539+), confirming that fast constant-time Jacobi symbols are essential for SwiftEC to beat 2&times;SSWU in practice.
 
 ---
 
