@@ -1,8 +1,14 @@
 /* ============================================================================
    bls12_swiftec_jacobi_sign_obf_benchmark.m
-   Local Cycle-Accurate Verification & Constant-Time Benchmark for:
+   Local Cycle-Accurate Verification & Thermally Interleaved CT Benchmark for:
      CT(SwiftEC + BLS-Signing + Cofactor Blinding + Elligator Squared on E_isog)
    with Receiver Deobfuscation on J_{-3,3} -> E (BLS12-479+ and BLS12-539+).
+
+   Anti-drift design:
+     - CPU warm-up before Phase 2 timing.
+     - 20-round palindromic (forward/reverse) block interleaving across all
+       13 benchmarked stages so every kernel shares the exact same thermal
+       and Turbo Boost profile.
 
    Compatible with Magma V2.29-6 and V2.30-1.
    Run locally: magma bls12_swiftec_jacobi_sign_obf_benchmark.m
@@ -11,12 +17,18 @@
 SetSeed(20261223);
 
 // --- Configuration ---
-// Quick local sanity check (~1.5 min): 50 / 5000 / 1000 / 2000
-// Paper-grade local run   (~12-15 min): 50 / 50000 / 10000 / 20000
+// Quick sanity check (~1.5 min):  N_ROUNDS=10, SHORT=5000,  LADDER=1000,  OBF=2000
+// Paper-grade run   (~12-15 min): N_ROUNDS=20, SHORT=50000, LADDER=10000, OBF=20000
 N_VERIFY       := 50;
+N_WARMUP       := 400;
+N_ROUNDS       := 20;
 N_BENCH_SHORT  := 50000;
 N_BENCH_LADDER := 10000;
 N_BENCH_OBF    := 20000;
+
+assert N_BENCH_SHORT  mod N_ROUNDS eq 0;
+assert N_BENCH_LADDER mod N_ROUNDS eq 0;
+assert N_BENCH_OBF    mod N_ROUNDS eq 0;
 
 // ============================================================================
 // 1. Constant-Time Field Helpers & Square Roots
@@ -567,13 +579,13 @@ function Receiver_Deobf_J3(u, v, zeta, Fp, p, is_539, exp479, m_odd, c1, c2, c4)
 end function;
 
 // ============================================================================
-// 8. Main Per-Curve Setup, Verification, and Stage-by-Stage Benchmark Driver
+// 8. Main Per-Curve Setup, Verification, and Interleaved Benchmark Driver
 // ============================================================================
 
 procedure RunCurve(name, z, is_539)
     printf "\n==============================================================================\n";
-    printf "  %o  (Short=%o, Ladder=%o, Obf=%o)\n",
-           name, N_BENCH_SHORT, N_BENCH_LADDER, N_BENCH_OBF;
+    printf "  %o  (Rounds=%o | Short=%o, Ladder=%o, Obf=%o)\n",
+           name, N_ROUNDS, N_BENCH_SHORT, N_BENCH_LADDER, N_BENCH_OBF;
     printf "==============================================================================\n";
 
     q  := z^4 - z^2 + 1;
@@ -751,19 +763,16 @@ procedure RunCurve(name, z, is_539)
         Sigma_ref := (sk * (z - 1)) * P_raw;
         assert q * Sigma_ref eq E!0;
 
-        // Shared RCB FCC & Sign
         FX, FY, FZ := RCB_Lift_And_FCC_NAF(N, D, W, is_539);
         k_rcb := (sk * inv_2z1_q) mod q;
         SXr, SYr, SZr := RCB_Ladder(FX, FY, FZ, k_rcb, q_bits, Fp);
 
-        // 1. Naive RCB ([q]R)
         CX, CY, CZ := RCB_Ladder(Rpt[1], Rpt[2], Fp!1, q, q_bits, Fp);
         ix1, iy1 := Asm_1Add_Phi_2S(SXr, SYr, SZr, CX, CY, CZ, idx1, idx2);
         ou1, ov1, _ := ElligatorSquared_Encode(ix1, iy1, zeta, Fp, p, is_539, exp479, m_odd, c1, c2, c4);
         rx1, ry1 := Receiver_Deobf_J3(ou1, ov1, zeta, Fp, p, is_539, exp479, m_odd, c1, c2, c4);
         assert E![rx1, ry1] eq Sigma_ref;
 
-        // 2. Strong 2-Gen RCB
         C1Xr, C1Yr, C1Zr := RCB_Ladder(H1_xE, H1_yE, Fp!1, r1, n1_bits, Fp);
         C2Xr, C2Yr, C2Zr := RCB_Ladder(H2_xE, H2_yE, Fp!1, r2, n2_bits, Fp);
         ix2, iy2 := Asm_2Add_Phi_2S(SXr, SYr, SZr, C1Xr, C1Yr, C1Zr, C2Xr, C2Yr, C2Zr, idx1, idx2);
@@ -771,7 +780,6 @@ procedure RunCurve(name, z, is_539)
         rx2, ry2 := Receiver_Deobf_J3(ou2, ov2, zeta, Fp, p, is_539, exp479, m_odd, c1, c2, c4);
         assert E![rx2, ry2] eq Sigma_ref;
 
-        // Shared J_{-1,-1/3} Lift + 2-Sylow + 2-Gen Blind
         x0, y0, y0_sq, wp0 := J1_Lift_2Sylow_Norm(N, D, W, c, s, e2, Fp);
         r1p := (r1 * inv_2_n1) mod n1;
         r2p := (r2 * inv_2_n2) mod n2;
@@ -780,15 +788,15 @@ procedure RunCurve(name, z, is_539)
             H2_xJ, H2_yJ, H2_yJ_sq, H2_wp0, r2p, n2_bits, c, Fp);
         k_sig := (sk * inv_2ep2_q) mod q;
 
-        // 3. Fused J_{-1,-1/3} w' (Ours)
         SXj, SYj, SZj := J1_Sign_Stage(x0, y0, y0_sq, wp0, k_sig, q_bits, c, Fp, false, Fp!1, Fp!1);
         ix3, iy3 := Asm_2Add_Phi_2S(SXj, SYj, SZj, C1Xj, C1Yj, C1Zj, C2Xj, C2Yj, C2Zj, idx1, idx2);
         ou3, ov3, _ := ElligatorSquared_Encode(ix3, iy3, zeta, Fp, p, is_539, exp479, m_odd, c1, c2, c4);
         rx3, ry3 := Receiver_Deobf_J3(ou3, ov3, zeta, Fp, p, is_539, exp479, m_odd, c1, c2, c4);
         assert E![rx3, ry3] eq Sigma_ref;
 
-        // 4. Fused J_{-1,-1/3} w' + 64-bit DPA
-        SXd, SYd, SZd := J1_Sign_Stage(x0, y0, y0_sq, wp0, k_sig + r_dpa * q, q_bits + 64,
+        k_dpa_v := k_sig + r_dpa * q;
+        assert #Intseq(k_dpa_v, 2) le q_bits + 64;
+        SXd, SYd, SZd := J1_Sign_Stage(x0, y0, y0_sq, wp0, k_dpa_v, q_bits + 64,
                                        c, Fp, true, lam0, lam1);
         ix4, iy4 := Asm_2Add_Phi_2S(SXd, SYd, SZd, C1Xj, C1Yj, C1Zj, C2Xj, C2Yj, C2Zj, idx1, idx2);
         ou4, ov4, _ := ElligatorSquared_Encode(ix4, iy4, zeta, Fp, p, is_539, exp479, m_odd, c1, c2, c4);
@@ -799,7 +807,7 @@ procedure RunCurve(name, z, is_539)
            N_VERIFY, N_VERIFY;
 
     // ========================================================================
-    // Phase 2: Stage-by-Stage ClockCycles() Benchmarks
+    // Phase 2: Pre-populate Inputs, Warm-Up, and 20-Round ABBA Interleaving
     // ========================================================================
     R12 := RealField(12);
     M   := R12!10^6;
@@ -816,118 +824,189 @@ procedure RunCurve(name, z, is_539)
     repeat Rpt := Random(E); until Rpt ne E!0 and Rpt[2] ne 0;
     Rx_rand := Rpt[1]; Ry_rand := Rpt[2];
 
-    // 2.1 Shared SwiftEC Map
-    c0 := ClockCycles();
-    for i := 1 to N_BENCH_SHORT do
-        N, D, W := SwiftEC_Proj(u0, t0, Fp, p, c, is_539, exp479, m_odd, c1, c2, c4);
-    end for;
-    cyc_map := (ClockCycles() - c0) / R12!N_BENCH_SHORT;
+    // Compute exact reference intermediate values once before interleaved rounds
+    N, D, W := SwiftEC_Proj(u0, t0, Fp, p, c, is_539, exp479, m_odd, c1, c2, c4);
     P_live_G1 := (z - 1) * E![N / D, W / D^2];
+    P_ref := sk * P_live_G1;
 
-    // 2.2 Built-in non-CT [sk]Q reference
-    c0 := ClockCycles();
-    for i := 1 to N_BENCH_LADDER do
-        P_ref := sk * P_live_G1;
-    end for;
-    cyc_builtin := (ClockCycles() - c0) / R12!N_BENCH_LADDER;
-
-    // 2.3 RCB Lift + FCC
-    c0 := ClockCycles();
-    for i := 1 to N_BENCH_SHORT do
-        FX, FY, FZ := RCB_Lift_And_FCC_NAF(N, D, W, is_539);
-    end for;
-    cyc_rcb_fcc := (ClockCycles() - c0) / R12!N_BENCH_SHORT;
-
-    // 2.4 RCB Sign (shared by Naive and 2-Gen RCB)
+    FX, FY, FZ := RCB_Lift_And_FCC_NAF(N, D, W, is_539);
     k_rcb := (sk * inv_2z1_q) mod q;
-    c0 := ClockCycles();
-    for i := 1 to N_BENCH_LADDER do
-        SXr, SYr, SZr := RCB_Ladder(FX, FY, FZ, k_rcb, q_bits, Fp);
-    end for;
-    cyc_rcb_sign := (ClockCycles() - c0) / R12!N_BENCH_LADDER;
+    SXr, SYr, SZr := RCB_Ladder(FX, FY, FZ, k_rcb, q_bits, Fp);
+    CX, CY, CZ    := RCB_Ladder(Rx_rand, Ry_rand, Fp!1, q, q_bits, Fp);
 
-    // 2.5 Naive RCB Blind ([q]R)
-    c0 := ClockCycles();
-    for i := 1 to N_BENCH_LADDER do
-        CX, CY, CZ := RCB_Ladder(Rx_rand, Ry_rand, Fp!1, q, q_bits, Fp);
-    end for;
-    cyc_rcb_blind_q := (ClockCycles() - c0) / R12!N_BENCH_LADDER;
-
-    // 2.6 Strong 2-Gen RCB Blind ([r1]H1 + [r2]H2)
-    c0 := ClockCycles();
-    for i := 1 to N_BENCH_LADDER do
-        C1Xr, C1Yr, C1Zr := RCB_Ladder(H1_xE, H1_yE, Fp!1, r1, n1_bits, Fp);
-        C2Xr, C2Yr, C2Zr := RCB_Ladder(H2_xE, H2_yE, Fp!1, r2, n2_bits, Fp);
-    end for;
-    cyc_rcb_blind_2g := (ClockCycles() - c0) / R12!N_BENCH_LADDER;
-
-    // 2.7 J_{-1,-1/3} Lift + 2-Sylow Clear + Normalize
-    c0 := ClockCycles();
-    for i := 1 to N_BENCH_SHORT do
-        x0, y0, y0_sq, wp0 := J1_Lift_2Sylow_Norm(N, D, W, c, s, e2, Fp);
-    end for;
-    cyc_j1_lift2s := (ClockCycles() - c0) / R12!N_BENCH_SHORT;
-
-    // 2.8 J_{-1,-1/3} w' Sign
-    k_sig := (sk * inv_2ep2_q) mod q;
-    c0 := ClockCycles();
-    for i := 1 to N_BENCH_LADDER do
-        SXj, SYj, SZj := J1_Sign_Stage(x0, y0, y0_sq, wp0, k_sig, q_bits, c, Fp, false, Fp!1, Fp!1);
-    end for;
-    cyc_j1_sign := (ClockCycles() - c0) / R12!N_BENCH_LADDER;
-
-    // 2.9 J_{-1,-1/3} w' Sign + 64-bit DPA (4M coord rand + 64b scalar blinding)
+    x0, y0, y0_sq, wp0 := J1_Lift_2Sylow_Norm(N, D, W, c, s, e2, Fp);
+    k_sig     := (sk * inv_2ep2_q) mod q;
     k_sig_dpa := k_sig + r_dpa * q;
-    c0 := ClockCycles();
-    for i := 1 to N_BENCH_LADDER do
-        SXd, SYd, SZd := J1_Sign_Stage(x0, y0, y0_sq, wp0, k_sig_dpa, q_bits + 64,
-                                       c, Fp, true, lam0, lam1);
-    end for;
-    cyc_j1_sign_dpa := (ClockCycles() - c0) / R12!N_BENCH_LADDER;
+    assert #Intseq(k_sig_dpa, 2) le q_bits + 64;
 
-    // 2.10 J_{-1,-1/3} w' 2-Gen Blind
+    SXj, SYj, SZj := J1_Sign_Stage(x0, y0, y0_sq, wp0, k_sig, q_bits, c, Fp, false, Fp!1, Fp!1);
     r1p := (r1 * inv_2_n1) mod n1;
     r2p := (r2 * inv_2_n2) mod n2;
-    c0 := ClockCycles();
-    for i := 1 to N_BENCH_LADDER do
-        C1Xj, C1Yj, C1Zj, C2Xj, C2Yj, C2Zj := J1_Blind_2Gen_Stage(
-            H1_xJ, H1_yJ, H1_yJ_sq, H1_wp0, r1p, n1_bits,
-            H2_xJ, H2_yJ, H2_yJ_sq, H2_wp0, r2p, n2_bits, c, Fp);
-    end for;
-    cyc_j1_blind_2g := (ClockCycles() - c0) / R12!N_BENCH_LADDER;
+    C1Xj, C1Yj, C1Zj, C2Xj, C2Yj, C2Zj := J1_Blind_2Gen_Stage(
+        H1_xJ, H1_yJ, H1_yJ_sq, H1_wp0, r1p, n1_bits,
+        H2_xJ, H2_yJ, H2_yJ_sq, H2_wp0, r2p, n2_bits, c, Fp);
 
-    // 2.11 Assembly + phi + 2-Sylow (1-Add for Naive RCB, 2-Add for 2-Gen & J1)
-    c0 := ClockCycles();
-    for i := 1 to N_BENCH_SHORT do
-        ptx1, pty1 := Asm_1Add_Phi_2S(SXr, SYr, SZr, CX, CY, CZ, idx1, idx2);
-    end for;
-    cyc_asm_1add := (ClockCycles() - c0) / R12!N_BENCH_SHORT;
+    ptx2, pty2 := Asm_2Add_Phi_2S(SXj, SYj, SZj, C1Xj, C1Yj, C1Zj, C2Xj, C2Yj, C2Zj, idx1, idx2);
+    ou_ref, ov_ref, _ := ElligatorSquared_Encode(ptx2, pty2, zeta, Fp, p, is_539, exp479, m_odd, c1, c2, c4);
+    rx_chk, ry_chk := Receiver_Deobf_J3(ou_ref, ov_ref, zeta, Fp, p, is_539, exp479, m_odd, c1, c2, c4);
+    assert E![rx_chk, ry_chk] eq P_ref;
 
-    c0 := ClockCycles();
-    for i := 1 to N_BENCH_SHORT do
-        ptx2, pty2 := Asm_2Add_Phi_2S(SXj, SYj, SZj, C1Xj, C1Yj, C1Zj, C2Xj, C2Yj, C2Zj, idx1, idx2);
+    // Thermal / frequency warm-up
+    for i := 1 to N_WARMUP do
+        _, _, _ := J1_Sign_Stage(x0, y0, y0_sq, wp0, k_sig, q_bits, c, Fp, false, Fp!1, Fp!1);
     end for;
-    cyc_asm_2add := (ClockCycles() - c0) / R12!N_BENCH_SHORT;
 
-    // 2.12 Shared Elligator Squared on E_isog
-    tot_trials := 0;
-    c0 := ClockCycles();
-    for i := 1 to N_BENCH_OBF do
-        ou, ov, tr := ElligatorSquared_Encode(ptx2, pty2, zeta, Fp, p, is_539, exp479, m_odd, c1, c2, c4);
-        tot_trials +:= tr;
+    // Accumulators for all 13 stages
+    acc_map          := 0;
+    acc_builtin      := 0;
+    acc_rcb_fcc      := 0;
+    acc_rcb_sign     := 0;
+    acc_rcb_blind_q  := 0;
+    acc_rcb_blind_2g := 0;
+    acc_j1_lift2s    := 0;
+    acc_j1_sign      := 0;
+    acc_j1_sign_dpa  := 0;
+    acc_j1_blind_2g  := 0;
+    acc_asm_1add     := 0;
+    acc_asm_2add     := 0;
+    acc_obf          := 0;
+    acc_recv         := 0;
+    tot_trials       := 0;
+
+    blk_short  := N_BENCH_SHORT  div N_ROUNDS;
+    blk_ladder := N_BENCH_LADDER div N_ROUNDS;
+    blk_obf    := N_BENCH_OBF    div N_ROUNDS;
+
+    fwd_ord := [1..14];
+    rev_ord := [15 - j : j in [1..14]];
+
+    for rnd := 1 to N_ROUNDS do
+        ord := (rnd mod 2 eq 1) select fwd_ord else rev_ord;
+        for blk_id in ord do
+            case blk_id:
+                when 1:
+                    c0 := ClockCycles();
+                    for i := 1 to blk_short do
+                        _, _, _ := SwiftEC_Proj(u0, t0, Fp, p, c, is_539, exp479, m_odd, c1, c2, c4);
+                    end for;
+                    acc_map +:= ClockCycles() - c0;
+
+                when 2:
+                    c0 := ClockCycles();
+                    for i := 1 to blk_ladder do
+                        _ := sk * P_live_G1;
+                    end for;
+                    acc_builtin +:= ClockCycles() - c0;
+
+                when 3:
+                    c0 := ClockCycles();
+                    for i := 1 to blk_short do
+                        _, _, _ := RCB_Lift_And_FCC_NAF(N, D, W, is_539);
+                    end for;
+                    acc_rcb_fcc +:= ClockCycles() - c0;
+
+                when 4:
+                    c0 := ClockCycles();
+                    for i := 1 to blk_ladder do
+                        _, _, _ := RCB_Ladder(FX, FY, FZ, k_rcb, q_bits, Fp);
+                    end for;
+                    acc_rcb_sign +:= ClockCycles() - c0;
+
+                when 5:
+                    c0 := ClockCycles();
+                    for i := 1 to blk_ladder do
+                        _, _, _ := RCB_Ladder(Rx_rand, Ry_rand, Fp!1, q, q_bits, Fp);
+                    end for;
+                    acc_rcb_blind_q +:= ClockCycles() - c0;
+
+                when 6:
+                    c0 := ClockCycles();
+                    for i := 1 to blk_ladder do
+                        _, _, _ := RCB_Ladder(H1_xE, H1_yE, Fp!1, r1, n1_bits, Fp);
+                        _, _, _ := RCB_Ladder(H2_xE, H2_yE, Fp!1, r2, n2_bits, Fp);
+                    end for;
+                    acc_rcb_blind_2g +:= ClockCycles() - c0;
+
+                when 7:
+                    c0 := ClockCycles();
+                    for i := 1 to blk_short do
+                        _, _, _, _ := J1_Lift_2Sylow_Norm(N, D, W, c, s, e2, Fp);
+                    end for;
+                    acc_j1_lift2s +:= ClockCycles() - c0;
+
+                when 8:
+                    c0 := ClockCycles();
+                    for i := 1 to blk_ladder do
+                        _, _, _ := J1_Sign_Stage(x0, y0, y0_sq, wp0, k_sig, q_bits, c, Fp, false, Fp!1, Fp!1);
+                    end for;
+                    acc_j1_sign +:= ClockCycles() - c0;
+
+                when 9:
+                    c0 := ClockCycles();
+                    for i := 1 to blk_ladder do
+                        _, _, _ := J1_Sign_Stage(x0, y0, y0_sq, wp0, k_sig_dpa, q_bits + 64,
+                                                 c, Fp, true, lam0, lam1);
+                    end for;
+                    acc_j1_sign_dpa +:= ClockCycles() - c0;
+
+                when 10:
+                    c0 := ClockCycles();
+                    for i := 1 to blk_ladder do
+                        _, _, _, _, _, _ := J1_Blind_2Gen_Stage(
+                            H1_xJ, H1_yJ, H1_yJ_sq, H1_wp0, r1p, n1_bits,
+                            H2_xJ, H2_yJ, H2_yJ_sq, H2_wp0, r2p, n2_bits, c, Fp);
+                    end for;
+                    acc_j1_blind_2g +:= ClockCycles() - c0;
+
+                when 11:
+                    c0 := ClockCycles();
+                    for i := 1 to blk_short do
+                        _, _ := Asm_1Add_Phi_2S(SXr, SYr, SZr, CX, CY, CZ, idx1, idx2);
+                    end for;
+                    acc_asm_1add +:= ClockCycles() - c0;
+
+                when 12:
+                    c0 := ClockCycles();
+                    for i := 1 to blk_short do
+                        _, _ := Asm_2Add_Phi_2S(SXj, SYj, SZj, C1Xj, C1Yj, C1Zj, C2Xj, C2Yj, C2Zj, idx1, idx2);
+                    end for;
+                    acc_asm_2add +:= ClockCycles() - c0;
+
+                when 13:
+                    c0 := ClockCycles();
+                    for i := 1 to blk_obf do
+                        _, _, tr := ElligatorSquared_Encode(ptx2, pty2, zeta, Fp, p, is_539, exp479, m_odd, c1, c2, c4);
+                        tot_trials +:= tr;
+                    end for;
+                    acc_obf +:= ClockCycles() - c0;
+
+                when 14:
+                    c0 := ClockCycles();
+                    for i := 1 to blk_short do
+                        _, _ := Receiver_Deobf_J3(ou_ref, ov_ref, zeta, Fp, p, is_539, exp479, m_odd, c1, c2, c4);
+                    end for;
+                    acc_recv +:= ClockCycles() - c0;
+            end case;
+        end for;
     end for;
-    cyc_obf := (ClockCycles() - c0) / R12!N_BENCH_OBF;
-    avg_tr  := RealField(6)!tot_trials / RealField(6)!N_BENCH_OBF;
 
-    // 2.13 Receiver Deobfuscation on J_{-3,3}
-    c0 := ClockCycles();
-    for i := 1 to N_BENCH_SHORT do
-        rx, ry := Receiver_Deobf_J3(ou, ov, zeta, Fp, p, is_539, exp479, m_odd, c1, c2, c4);
-    end for;
-    cyc_recv := (ClockCycles() - c0) / R12!N_BENCH_SHORT;
-    assert E![rx, ry] eq P_ref;
+    // --- Averages & Totals ---
+    cyc_map          := R12!acc_map          / R12!N_BENCH_SHORT;
+    cyc_builtin      := R12!acc_builtin      / R12!N_BENCH_LADDER;
+    cyc_rcb_fcc      := R12!acc_rcb_fcc      / R12!N_BENCH_SHORT;
+    cyc_rcb_sign     := R12!acc_rcb_sign     / R12!N_BENCH_LADDER;
+    cyc_rcb_blind_q  := R12!acc_rcb_blind_q  / R12!N_BENCH_LADDER;
+    cyc_rcb_blind_2g := R12!acc_rcb_blind_2g / R12!N_BENCH_LADDER;
+    cyc_j1_lift2s    := R12!acc_j1_lift2s    / R12!N_BENCH_SHORT;
+    cyc_j1_sign      := R12!acc_j1_sign      / R12!N_BENCH_LADDER;
+    cyc_j1_sign_dpa  := R12!acc_j1_sign_dpa  / R12!N_BENCH_LADDER;
+    cyc_j1_blind_2g  := R12!acc_j1_blind_2g  / R12!N_BENCH_LADDER;
+    cyc_asm_1add     := R12!acc_asm_1add     / R12!N_BENCH_SHORT;
+    cyc_asm_2add     := R12!acc_asm_2add     / R12!N_BENCH_SHORT;
+    cyc_obf          := R12!acc_obf          / R12!N_BENCH_OBF;
+    cyc_recv         := R12!acc_recv         / R12!N_BENCH_SHORT;
+    avg_tr           := RealField(6)!tot_trials / RealField(6)!N_BENCH_OBF;
 
-    // --- Totals & Report ---
     core_naive  := cyc_rcb_fcc   + cyc_rcb_sign    + cyc_rcb_blind_q  + cyc_asm_1add;
     core_2gen   := cyc_rcb_fcc   + cyc_rcb_sign    + cyc_rcb_blind_2g + cyc_asm_2add;
     core_j1     := cyc_j1_lift2s + cyc_j1_sign     + cyc_j1_blind_2g  + cyc_asm_2add;
@@ -966,6 +1045,15 @@ procedure RunCurve(name, z, is_539)
 
     printf "\n  Speedup vs Naive RCB ([q]R):  Fused w' = %.2ox Core / %.2ox E2E | +64b DPA = %.2ox Core / %.2ox E2E\n",
            core_naive/core_j1, e2e_naive/e2e_j1, core_naive/core_j1_dpa, e2e_naive/e2e_j1_dpa;
+
+    // Thermal stability diagnostic
+    exp_dpa := R12!(q_bits + 64) / R12!q_bits;
+    act_dpa := cyc_j1_sign_dpa / cyc_j1_sign;
+    printf "  [Thermal check] J1 kcyc/bit: Sign=%.2o, Sign+64DPA=%.2o, Blind=%.2o | DPA ratio=%.3ox (exp ~%.3ox)\n",
+           cyc_j1_sign / (1000.0 * R12!q_bits),
+           cyc_j1_sign_dpa / (1000.0 * R12!(q_bits + 64)),
+           cyc_j1_blind_2g / (1000.0 * R12!(n1_bits + n2_bits)),
+           act_dpa, exp_dpa;
 end procedure;
 
 RunCurve("BLS12-479+", 0x10000000000000000106B, false);
